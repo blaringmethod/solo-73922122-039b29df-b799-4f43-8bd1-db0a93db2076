@@ -15,6 +15,17 @@ interface RenderMsg {
   simH: number;
 }
 
+interface TrialMsg {
+  type: 'trial';
+  seq: number;
+  baseRev: number;
+  quadL: Pt[];
+  quadR: Pt[];
+  side: 'L' | 'R';
+  outW: number;
+  outH: number;
+}
+
 interface SetBaseMsg {
   type: 'setBase';
   baseRev: number;
@@ -22,7 +33,7 @@ interface SetBaseMsg {
 }
 
 const scope = self as unknown as {
-  onmessage: ((e: MessageEvent<RenderMsg | SetBaseMsg>) => void) | null;
+  onmessage: ((e: MessageEvent<RenderMsg | TrialMsg | SetBaseMsg>) => void) | null;
   postMessage: (msg: unknown, transfer?: Transferable[]) => void;
 };
 
@@ -54,12 +65,29 @@ scope.onmessage = (e) => {
         { type: 'done', seq: m.seq, baseRev: m.baseRev, left, right, sim, lw, lh, rw, rh, simW, simH },
         [left.buffer, right.buffer, sim.buffer],
       );
+      return;
+    }
+    if (m.type === 'trial') {
+      if (!base || m.baseRev !== baseRev) throw new Error('底图尚未同步到渲染线程');
+      const { quadL, quadR, side, outW, outH } = m;
+      const data = renderProjector({
+        base,
+        quadL,
+        quadR,
+        outW,
+        outH,
+        side: side === 'L' ? 'left' : 'right',
+      });
+      scope.postMessage({ type: 'trialDone', seq: m.seq, baseRev: m.baseRev, side, data, outW, outH }, [
+        data.buffer,
+      ]);
     }
   } catch (err) {
     scope.postMessage({
       type: 'fail',
-      seq: m.type === 'render' ? m.seq : -1,
-      baseRev: m.type === 'render' ? m.baseRev : -1,
+      seq: m.type === 'setBase' ? -1 : m.seq,
+      baseRev: m.type === 'setBase' ? -1 : m.baseRev,
+      side: m.type === 'trial' ? m.side : undefined,
       message: err instanceof Error ? err.message : String(err),
     });
   }

@@ -158,6 +158,124 @@ const rightFile = dl1.suggestedFilename().startsWith('proj_right') ? d1 : d2;
 check('左机 PNG 尺寸 1280×1080', leftFile && leftFile.w === 1280 && leftFile.h === 1080, JSON.stringify(leftFile));
 check('右机 PNG 尺寸 1920×1080', rightFile && rightFile.w === 1920 && rightFile.h === 1080, JSON.stringify(rightFile));
 
+// ============================================================
+// 接缝验收（⑤ 区）
+// ============================================================
+const $ = (id) => page.locator(`#${id}`);
+const fillChange = async (id, v) => {
+  await $(id).fill(String(v));
+  await $(id).dispatchEvent('change');
+};
+const waitText = (id, t) =>
+  page.waitForFunction(([id, t]) => document.getElementById(id).textContent.includes(t), [id, t], { timeout: 15000 });
+const waitNotText = (id, t) =>
+  page.waitForFunction(([id, t]) => !document.getElementById(id).textContent.includes(t), [id, t], { timeout: 15000 });
+
+// 左机分辨率恢复 1920，保证两侧均为 ≥128 的试投分辨率
+await fillChange('lw', '1920');
+await waitOk();
+
+console.log('9) 接缝验收：重叠区校验与试投图生成');
+// 默认验收点 (0.5,0.5) 落在重叠区 x∈[0.4,0.6]
+check('验收点提示在重叠区', (await $('accHint').textContent()).includes('重叠区'));
+await fillChange('accX', '0.2'); // 仅左机区，不在重叠区
+check('非重叠区给出提示', (await $('accHint').textContent()).includes('不在两台机共同覆盖区'));
+await $('sendL').click();
+check('非重叠区拒绝发图', (await $('metaL').textContent()).includes('未发图'));
+await fillChange('accX', '0.5'); // 移回重叠区（移动验收点会清两侧，图号归 1）
+
+await $('sendL').click();
+await waitText('metaL', '当前图号 1');
+await $('sendR').click();
+await waitText('metaR', '当前图号 1');
+check('左机试投标注尺寸 1920×1080', (await $('metaL').textContent()).includes('1920×1080'));
+check('左机下载链接含图号 fig1', (await $('tdlL').getAttribute('download')).includes('fig1'));
+
+console.log('10) 接缝验收：读数图号校验与合缝判定');
+// 旧图号（2）应被拒收
+await fillChange('figL', '2');
+await fillChange('rxL', '0.5');
+await fillChange('ryL', '0.5');
+await $('readL').click();
+check('非当前图号读数被拒收', (await $('accHint').textContent()).includes('当前图号 1'));
+check('左机仍待录入', (await $('readInfoL').textContent()).includes('待录入'));
+// 坐标越界拒收
+await fillChange('figL', '1');
+await fillChange('rxL', '1.4');
+await $('readL').click();
+check('坐标越界拒收', (await $('accHint').textContent()).includes('0～1'));
+// 正确录入两台
+await fillChange('rxL', '0.485'); // 偏离验收点 0.015
+await fillChange('ryL', '0.5');
+await $('readL').click();
+await fillChange('figR', '1');
+await fillChange('rxR', '0.515'); // 偏离 0.015，两机间距 0.03
+await fillChange('ryR', '0.5');
+await $('readR').click();
+await fillChange('accLimit', '0.02');
+await waitText('verdict', '未合缝');
+check('各自达标但两机间距超限 → 未合缝', (await $('verdict').textContent()).includes('未合缝'));
+// 收紧到可接受限值以下不可能，改为录入近点使三项达标
+await fillChange('rxR', '0.504');
+await $('readR').click();
+await waitText('verdict', '合缝合格');
+check('三项达标 → 合缝合格', (await $('verdict').textContent()).includes('合缝合格'));
+
+console.log('11) 接缝验收：单机重发换号、撤同侧读数、另一台照用');
+await $('sendL').click();
+await waitText('metaL', '当前图号 2');
+check('重发后左机读数撤下', (await $('readInfoL').textContent()).includes('待录入'));
+check('右机读数保留', (await $('readInfoR').textContent()).includes('有效读数'));
+check('缺左机时不合缝判定', (await $('verdict').textContent()).includes('左机：缺'));
+// 旧图号 1 拒收，当前图号 2 收录
+await fillChange('figL', '1');
+await fillChange('rxL', '0.5');
+await fillChange('ryL', '0.5');
+await $('readL').click();
+check('重发后旧图号读数拒收', (await $('accHint').textContent()).includes('当前图号 2'));
+await fillChange('figL', '2');
+await $('readL').click();
+await waitText('readInfoL', '有效读数');
+
+console.log('12) 接缝验收：移动验收点两台全失效；改单机只撤该侧');
+await fillChange('accX', '0.45');
+check('移动验收点后左机图失效', (await $('metaL').textContent()).includes('未发图'));
+check('移动验收点后右机图失效', (await $('metaR').textContent()).includes('未发图'));
+// 重新发图，图号归 1
+await $('sendL').click();
+await waitText('metaL', '当前图号 1');
+await $('sendR').click();
+await waitText('metaR', '当前图号 1');
+await fillChange('figL', '1');
+await fillChange('rxL', '0.5');
+await fillChange('ryL', '0.5');
+await $('readL').click();
+await fillChange('figR', '1');
+await fillChange('rxR', '0.5');
+await fillChange('ryR', '0.5');
+await $('readR').click();
+await waitText('verdict', '合缝合格');
+// 改右机分辨率：只撤右机
+await fillChange('rw', '1600');
+await waitText('metaR', '未发图');
+check('改右机分辨率只撤右机', (await $('readInfoR').textContent()).includes('待录入') || (await $('readInfoR').textContent()).includes('无有效'));
+check('左机读数照用', (await $('readInfoL').textContent()).includes('有效读数'));
+
+console.log('13) 接缝验收：刷新恢复配置与有效试投图');
+await fillChange('rw', '1920');
+await waitOk();
+await $('sendR').click();
+await waitText('metaR', '当前图号 2');
+await page.reload({ waitUntil: 'domcontentloaded' });
+await waitOk();
+await waitText('metaL', '当前图号 1');
+check('刷新后左机试投图恢复', true);
+check('刷新后限值保留', (await $('accLimit').inputValue()) === '0.02');
+check('刷新后左机有效读数保留', (await $('readInfoL').textContent()).includes('有效读数'));
+// 刷新后仍可下载有效试投图（链接为 blob 且文件名含 fig1）
+const dlName = await $('tdlL').getAttribute('download');
+check('刷新后试投图可下载且图号正确', !!dlName && dlName.includes('fig1'), String(dlName));
+
 await browser.close();
 console.log(failures === 0 ? '\nE2E 全部通过' : `\nE2E 有 ${failures} 项失败`);
 process.exit(failures === 0 ? 0 : 1);

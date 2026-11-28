@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "test": "vitest run --pool=threads",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "e2e": "node tests/e2e.spec.mjs",
     "make-sample": "node scripts/make-sample.mjs"
   },
