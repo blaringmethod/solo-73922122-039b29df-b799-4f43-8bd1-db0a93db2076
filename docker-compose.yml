@@ -1,0 +1,9 @@
+name: dual-projector-blend
+
+services:
+  web:
+    build: .
+    image: dual-projector-blend:latest
+    ports:
+      - "8080:80"
+    restart: unless-stopped
